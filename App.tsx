@@ -1,129 +1,201 @@
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Camera, Mic, MicOff, CameraOff, Settings, Sparkles, Play, Pause } from 'lucide-react';
-import CameraView from './components/CameraView';
+import React, { useState, useRef, useEffect } from 'react';
+import { Sparkles, Play } from 'lucide-react';
 import AudioVisualizer from './components/AudioVisualizer';
 import OverlayUI from './components/OverlayUI';
-import { VisualMode } from './types';
-import { GoogleGenAI } from "@google/genai";
+import CameraView from './components/CameraView';
+import { VisualMode, CameraFilter, ParticleScheme } from './types';
 
 const App: React.FC = () => {
-  const [isCameraActive, setIsCameraActive] = useState(false);
   const [isMicActive, setIsMicActive] = useState(false);
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const [isMirrored, setIsMirrored] = useState(true);
   const [visualMode, setVisualMode] = useState<VisualMode>(VisualMode.NEON_WAVES);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [aiInsight, setAiInsight] = useState<string>("Initializing VibeVision AI...");
+  const [cameraFilter, setCameraFilter] = useState<CameraFilter>(CameraFilter.NONE);
+  const [cameraBlur, setCameraBlur] = useState(0);
+  const [cameraVignette, setCameraVignette] = useState(0.5);
+  const [cameraTextureOpacity, setCameraTextureOpacity] = useState(0.3);
+  const [cameraTextureBlendMode, setCameraTextureBlendMode] = useState<string>('overlay');
+  const [cameraGlowIntensity, setCameraGlowIntensity] = useState(0.4);
+  const [cameraGlowColor, setCameraGlowColor] = useState('#8b5cf6');
+  const [cameraReactivity, setCameraReactivity] = useState(1.0);
+  const [cameraDepthOfField, setCameraDepthOfField] = useState(0.3);
+  const [sensitivity, setSensitivity] = useState(1.0);
+  const [particleBaseSpeed, setParticleBaseSpeed] = useState(1.0);
+  const [particleScheme, setParticleScheme] = useState<ParticleScheme>(ParticleScheme.RAINBOW);
+  const [audioIntensity, setAudioIntensity] = useState(0);
+  
+  const [rgbShift, setRgbShift] = useState(0.2);
+  const [rgbShiftHue, setRgbShiftHue] = useState(0);
+  const [grainIntensity, setGrainIntensity] = useState(0.05);
+  const [scanlineIntensity, setScanlineIntensity] = useState(0.05);
+  const [shakeIntensity, setShakeIntensity] = useState(0.2);
   
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const animationFrameRef = useRef<number | null>(null);
+  
+  const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const startMedia = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true
+        audio: true,
+        video: { width: { ideal: 1920 }, height: { ideal: 1080 } }
       });
       streamRef.current = stream;
-      setIsCameraActive(true);
       setIsMicActive(true);
+      setIsCameraActive(true);
 
-      // Setup Audio
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
       const source = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.8;
       source.connect(analyser);
       
       audioContextRef.current = audioCtx;
       analyserRef.current = analyser;
 
-      analyzeVibe();
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      const updateIntensity = () => {
+        analyser.getByteFrequencyData(dataArray);
+        const average = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
+        setAudioIntensity(average / 128);
+        animationFrameRef.current = requestAnimationFrame(updateIntensity);
+      };
+      updateIntensity();
     } catch (err) {
       console.error("Error accessing media devices:", err);
-      alert("Please allow camera and microphone access to use this app.");
+      alert("Please allow microphone and camera access to begin the experience.");
     }
   };
 
   const stopMedia = () => {
+    if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(track => track.stop());
     }
     if (audioContextRef.current) {
-      audioContextRef.current.close();
+      audioContextRef.current.close().catch(console.error);
     }
-    setIsCameraActive(false);
     setIsMicActive(false);
+    setIsCameraActive(false);
     streamRef.current = null;
     audioContextRef.current = null;
     analyserRef.current = null;
+    setAudioIntensity(0);
   };
 
-  const analyzeVibe = async () => {
-    // Small Gemini hook to describe the "vibe" of the current mode
-    try {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const response = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
-        contents: `Describe a poetic visual "vibe" for an audio-reactive animation mode called ${visualMode}. Keep it under 15 words.`,
-      });
-      if (response.text) {
-        setAiInsight(response.text);
-      }
-    } catch (e) {
-      setAiInsight("Synchronizing rhythms with light...");
+  const toggleCamera = async () => {
+    if (!streamRef.current) return;
+    const videoTrack = streamRef.current.getVideoTracks()[0];
+    if (videoTrack) {
+      videoTrack.enabled = !videoTrack.enabled;
+      setIsCameraActive(videoTrack.enabled);
     }
   };
-
-  useEffect(() => {
-    if (isCameraActive || isMicActive) {
-      analyzeVibe();
-    }
-  }, [visualMode]);
 
   return (
     <div className="relative w-full h-screen bg-black overflow-hidden font-sans text-white">
-      {/* Background Camera Layer */}
-      <CameraView isActive={isCameraActive} stream={streamRef.current} />
+      <CameraView 
+        isActive={isCameraActive} 
+        stream={streamRef.current} 
+        isMirrored={isMirrored} 
+        intensity={audioIntensity * sensitivity * cameraReactivity}
+        filterMode={cameraFilter}
+        baseBlur={cameraBlur}
+        vignette={cameraVignette}
+        textureOpacity={cameraTextureOpacity}
+        textureBlendMode={cameraTextureBlendMode}
+        glowIntensity={cameraGlowIntensity}
+        glowColor={cameraGlowColor}
+        depthOfField={cameraDepthOfField}
+        videoRef={mainVideoRef}
+        rgbShift={rgbShift}
+        rgbShiftHue={rgbShiftHue}
+        grainIntensity={grainIntensity}
+        scanlineIntensity={scanlineIntensity}
+        shakeIntensity={shakeIntensity}
+      />
 
-      {/* Visualizer Overlay Layer */}
       <AudioVisualizer 
         analyser={analyserRef.current} 
         mode={visualMode} 
+        sensitivity={sensitivity}
+        particleBaseSpeed={particleBaseSpeed}
+        particleScheme={particleScheme}
         isCameraActive={isCameraActive}
+        canvasRef={mainCanvasRef}
       />
 
-      {/* User Interface */}
       <OverlayUI 
-        isCameraActive={isCameraActive}
         isMicActive={isMicActive}
+        isCameraActive={isCameraActive}
+        isMirrored={isMirrored}
         visualMode={visualMode}
-        onToggleCamera={() => isCameraActive ? stopMedia() : startMedia()}
-        onToggleMic={() => setIsMicActive(!isMicActive)}
+        cameraFilter={cameraFilter}
+        cameraBlur={cameraBlur}
+        cameraVignette={cameraVignette}
+        textureOpacity={cameraTextureOpacity}
+        textureBlendMode={cameraTextureBlendMode}
+        glowIntensity={cameraGlowIntensity}
+        glowColor={cameraGlowColor}
+        cameraReactivity={cameraReactivity}
+        cameraDepthOfField={cameraDepthOfField}
+        sensitivity={sensitivity}
+        particleBaseSpeed={particleBaseSpeed}
+        particleScheme={particleScheme}
+        rgbShift={rgbShift}
+        rgbShiftHue={rgbShiftHue}
+        grainIntensity={grainIntensity}
+        scanlineIntensity={scanlineIntensity}
+        shakeIntensity={shakeIntensity}
+        onSensitivityChange={setSensitivity}
+        onParticleBaseSpeedChange={setParticleBaseSpeed}
+        onParticleSchemeChange={setParticleScheme}
+        onBlurChange={setCameraBlur}
+        onVignetteChange={setCameraVignette}
+        onTextureOpacityChange={setCameraTextureOpacity}
+        onTextureBlendModeChange={setCameraTextureBlendMode}
+        onGlowIntensityChange={setCameraGlowIntensity}
+        onGlowColorChange={setCameraGlowColor}
+        onCameraReactivityChange={setCameraReactivity}
+        onCameraDepthOfFieldChange={setCameraDepthOfField}
+        onRgbShiftChange={setRgbShift}
+        onRgbShiftHueChange={setRgbShiftHue}
+        onGrainChange={setGrainIntensity}
+        onScanlineChange={setScanlineIntensity}
+        onShakeChange={setShakeIntensity}
+        onToggleMic={() => isMicActive ? stopMedia() : startMedia()}
+        onToggleCamera={toggleCamera}
+        onToggleFlip={() => setIsMirrored(!isMirrored)}
         onModeChange={setVisualMode}
+        onFilterChange={setCameraFilter}
       />
 
-      {/* Initial Entry Overlay */}
-      {!isCameraActive && !isMicActive && (
-        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/80 backdrop-blur-md transition-all duration-700">
+      {!isMicActive && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black transition-all duration-700">
           <div className="text-center p-8 max-w-lg">
-            <div className="mb-6 flex justify-center">
-              <div className="w-24 h-24 bg-gradient-to-tr from-purple-600 to-pink-500 rounded-full flex items-center justify-center animate-pulse">
-                <Sparkles size={48} className="text-white" />
+            <div className="mb-10 flex justify-center">
+              <div className="w-20 h-20 bg-gradient-to-tr from-purple-600 to-pink-500 rounded-[2.5rem] flex items-center justify-center animate-pulse rotate-12">
+                <WhiteSparkles size={40} className="text-white" />
               </div>
             </div>
-            <h1 className="text-5xl font-black mb-4 tracking-tighter bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-pink-300">
-              VIBEVISION AI
+            <h1 className="text-7xl font-black mb-6 tracking-tighter bg-clip-text text-transparent bg-gradient-to-b from-white to-white/40">
+              VIBEVISION
             </h1>
-            <p className="text-gray-400 text-lg mb-8 leading-relaxed">
-              Transform your voice and music into an immersive visual dance. Grant access to your camera and mic to begin.
+            <p className="text-white/30 text-xs mb-12 leading-relaxed font-bold uppercase tracking-[0.4em]">
+              Real-time Audiovisual Engine
             </p>
             <button 
               onClick={startMedia}
-              className="px-10 py-4 bg-white text-black font-bold rounded-full hover:scale-105 active:scale-95 transition-transform flex items-center gap-3 mx-auto shadow-2xl shadow-purple-500/20"
+              className="px-14 py-5 bg-white text-black font-black rounded-3xl hover:scale-105 active:scale-95 transition-all flex items-center gap-4 mx-auto shadow-2xl shadow-white/10"
             >
               <Play size={20} fill="currentColor" />
-              START THE VIBE
+              BEGIN SESSION
             </button>
           </div>
         </div>
@@ -131,5 +203,8 @@ const App: React.FC = () => {
     </div>
   );
 };
+
+// Simple wrapper to fix icon naming if necessary
+const WhiteSparkles = (props: any) => <Sparkles {...props} />;
 
 export default App;

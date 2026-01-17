@@ -1,8 +1,8 @@
 {
   "name": "VibeVision AI",
-  "description": "A real-time audio-visual reactive experience that uses your camera and microphone to create generative animations that dance to your music.",
+  "description": "A real-time audio-visual reactive experience that uses your microphone and camera to create generative animations that dance to your music.",
   "requestFramePermissions": [
-    "camera",
-    "microphone"
+    "microphone",
+    "camera"
   ]
 }
